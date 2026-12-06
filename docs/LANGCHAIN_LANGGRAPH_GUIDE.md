@@ -1,361 +1,122 @@
-# LangChain and LangGraph Concepts in This Project
+# LangChain and LangGraph in AI Business Pilot
 
-This guide is the learning map for AI Business Pilot. It explains which
-LangChain and LangGraph concepts the project uses, what each one does, and
-where to find a concrete example.
+## Start with four building blocks
 
-It is intentionally different from the other documents:
+- **Model.** A language model receives messages, such as a question or
+  instructions, and returns a message. The reply can contain text or a
+  request to use a tool.
+- **Tool.** A function the application can run, such as looking up a Linear
+  issue. The model can ask for the tool by name and supply inputs. The
+  application runs the function and returns its result to the model.
+- **Agent.** A loop that lets the model use a result to decide whether to
+  call another tool or finish with a finding.
+- **Graph.** A workflow made of steps and connections. It carries information
+  from step to step and follows rules that choose which step runs next.
 
-- `README.md` describes the product.
-- `DEVELOPMENT.md` explains how to run and maintain it.
-- `ARCHITECTURE.md` records why the design evolved.
-- `ACCEPTANCE.md` verifies the live system.
-- this guide explains the framework concepts demonstrated by the code.
+LangChain supplies the interfaces for calling the model, exposing tools, and
+running the agent loop. LangGraph runs the wider workflow, including routing
+the question, saving progress, and pausing for human approval.
 
-## 1. LangChain versus LangGraph
+## Follow one question
 
-The two libraries solve related but different problems.
+Start with one question: “How would the proposed Headphones price change affect
+gross profit?” The **planner** identifies which sources the question needs.
+It selects `both` because Linear holds the proposed price change and DuckDB
+holds the sales and cost data. The **analyst** is the agent that gathers
+evidence from those sources. The **reporter** turns the evidence into the
+answer the user sees. Asking to create a follow-up issue adds drafting and
+approval steps to the workflow.
 
-**LangChain** provides the model and tool layer:
+Think of the analyst as one step inside the larger workflow. LangChain gives
+that step a way to ask the model what to investigate next. LangGraph decides
+when to run the analyst, which analyst to use, and what happens after it
+finishes. The planner and reporter can call the model through LangChain
+without running an analyst loop.
 
-- the Ollama chat model;
-- system and human messages;
-- tools and tool schemas;
-- tool-calling agents;
-- structured model output;
-- middleware around model and tool calls.
+## LangChain handles model and tool calls
 
-**LangGraph** provides the workflow and durable state layer:
+| What you used | What it does here |
+|---|---|
+| `ChatOllama` and `ainvoke` | Send system instructions and task input to the local model asynchronously. The reporter uses a direct model call to synthesize evidence. |
+| `with_structured_output(PlannerDecision)` | Ask for a decision with named fields Python can validate. Pydantic defines the fields and allowed values. An example result is `PlannerDecision(source="both", action="none")`. |
+| `MCPAdapter` and `@tool` | Discover MCP tools and define application-level tools. `linear_find_issue` wraps search and retrieval so the model can supply a title or keywords and code resolves the ID. |
+| `create_agent` | Run an investigation loop. The model requests a tool, receives its result as a tool message, and can call another tool before returning findings. Only the analyst selected for the route runs. |
+| Middleware | Intercept tool calls and results. An identical SQL retry is blocked, a zero-row query prompts identifier verification, and call limits bound the loop. |
 
-- nodes and edges;
-- conditional routing;
-- shared graph state;
-- checkpointed conversation threads;
-- cross-thread stores;
-- pause and resume with human approval;
-- retries and recursion limits.
+### Direct model call, structured decision, or agent?
 
-In short:
+The reporter already has the evidence it needs. It sends instructions and
+evidence to the chat model and gets back an AI message containing prose.
+The planner has a different job. Its output drives the next graph step, so
+the application asks for named fields with a small set of possible values.
+For example, the same pricing question with “create a follow-up issue”
+can yield `source="both"` and `action="draft_issue"`. The source selects the
+analyst. The action enables drafting and review.
 
-```text
-LangChain: let a model reason with tools
-LangGraph: control when that reasoning runs and preserve workflow state
-```
+The analyst needs several calls because the next question depends on what
+the previous tool returned. A chat message carries instructions or input, an
+AI message can request a tool call, and a tool message carries the result
+back into the conversation. `create_agent` manages that loop.
 
-### Quick library reference
-
-Most graph nodes are ordinary Python functions. The following library APIs
-turn those functions into model calls, tools, agents, or durable workflow
-steps.
-
-#### LangChain APIs used
-
-| API | What it provides here | Main location |
-|---|---|---|
-| `ChatOllama(...)` | A common chat-model interface for the local Ollama model | `model.py` |
-| `model.ainvoke(...)` | Asynchronously invoke the model with messages | `graph/nodes.py` |
-| `model.with_structured_output(...)` | Require planner and drafting results to match Pydantic schemas | `graph/nodes.py`, `services/issue_drafting.py` |
-| `@tool(...)` | Convert a Python function into a model-callable tool | `mcp_tools.py` |
-| `BaseTool` | Common type for discovered and application-defined tools | MCP, graph, and approval modules |
-| `tool.ainvoke(...)` | Execute a tool directly with validated arguments | `mcp_tools.py`, `approval.py` |
-| `MCPAdapter(...)` | Connect to MCP servers and expose their capabilities as LangChain tools | `mcp_client.py` |
-| `adapter.list_tools()` | Discover the tools provided by connected MCP servers | UI runtime and integration scripts |
-| `create_agent(...)` | Build the model → tool → result loop for an analyst | `graph/nodes.py` |
-| `ToolMessage(...)` | Represent or replace a tool result inside an agent run | `graph/agent_safety.py` |
-| `wrap_tool_call(...)` | Run middleware around agent tool calls | `graph/agent_safety.py` |
-| `ToolCallLimitMiddleware(...)` | Bound tool calls within one analyst run | `graph/agent_safety.py` |
-| `ModelCallLimitMiddleware(...)` | Bound model calls within one analyst run | `graph/agent_safety.py` |
-
-Compactly:
+Here is an abbreviated exchange for the pricing question. Each tool response
+gives the model information it can use to choose its next call.
 
 ```text
-ChatOllama + messages       → call the local model
-@tool + MCPAdapter          → define and discover capabilities
-create_agent                → run the model/tool investigation loop
-structured output           → obtain validated control data
-middleware + ToolMessage    → constrain tool use
+User         How would the proposed price change affect gross profit?
+Model        Requests linear_find_issue({"query": "Headphones pricing"}).
+Application  Runs the lookup and returns the price change and demand scenarios.
+Model        Requests a DuckDB query using those assumptions.
+Application  Runs the read-only query and returns the calculated profits.
+Model        Gross profit is higher in the scenario where demand stays flat.
 ```
 
-#### LangGraph APIs used
-
-| API | What it provides here | Main location |
-|---|---|---|
-| `StateGraph(BusinessState)` | Define a workflow over shared typed state | `graph/builder.py` |
-| `add_node(...)` | Register an ordinary Python function as a graph step | `graph/builder.py`, `approval.py` |
-| `add_edge(...)` | Define an unconditional transition | `graph/builder.py`, `approval.py` |
-| `add_conditional_edges(...)` | Choose the next node from a routing function | `graph/builder.py`, `approval.py` |
-| `START` / `END` | Mark graph entry and completion | Graph builders |
-| `compile(...)` | Create the runnable graph and attach persistence services | `graph/builder.py`, `approval.py` |
-| `graph.ainvoke(...)` | Run or resume the compiled graph asynchronously | UI runtime and scripts |
-| `Runtime[...]` | Give a node access to runtime context and the long-term store | `graph/nodes.py` |
-| `AsyncSqliteSaver` | Persist state and interrupts by conversation `thread_id` | `ui/runtime.py`, persistence scripts |
-| `AsyncSqliteStore` | Persist explicit memory shared across threads by `user_id` | `ui/runtime.py`, memory scripts |
-| `interrupt(...)` | Pause the graph and expose the exact draft for human review | `approval.py` |
-| `Command(resume=...)` | Resume the paused graph with the human decision | `ui/runtime.py`, approval scripts |
-| `RetryPolicy(...)` | Apply bounded retries to write and verification nodes | `graph/builder.py`, `approval.py` |
-
-Compactly:
-
-```text
-StateGraph + nodes + edges  → define the workflow
-ainvoke                     → execute the workflow
-checkpointer                → preserve one conversation and its interrupts
-store                       → preserve explicit memory across conversations
-interrupt + Command         → pause and resume for human approval
-RetryPolicy                 → retry selected external-operation nodes
-```
-
-## 2. The chat model
-
-`src/ai_business_pilot/model.py` creates a `ChatOllama` instance. A chat model
-accepts a sequence of messages and returns an AI message.
-
-The important configuration is:
-
-- `model`: which local Ollama model to run;
-- `temperature=0`: reduce randomness, although it does not make the model fully
-  deterministic;
-- context settings: how much prompt, tool-schema, history, and evidence text
-  the model can receive at once.
-
-The project reuses the model configuration, but it makes several distinct
-model calls during one graph run. There is not one continuously running “AI
-agent mind.” For example, the planner, selected analyst, issue drafter, and
-reporter may each invoke the model for a different purpose.
-
-## 3. Messages and roles
-
-Calls such as this appear in `graph/nodes.py`:
-
-```python
-response = await model.ainvoke(
-    [
-        ("system", REPORTER_PROMPT),
-        ("human", prompt),
-    ]
-)
-```
-
-The roles mean:
-
-- **system**: stable behavior and constraints for this particular call;
-- **human**: the current input and context supplied to the model;
-- **AI**: the model's returned message;
-- **tool**: a result returned from a tool call.
-
-The human message can contain generated application context; it does not have
-to be text typed verbatim by a person.
-
-Message history is not hidden model reasoning. In this project, `history` is a
-small list of previous user questions and final assistant answers, for example:
-
-```text
-User: What is the pricing initiative proposing?
-Assistant: It proposes a 5% increase...
-User: What would that do to gross profit?
-Assistant: ...
-```
-
-The model's private internal reasoning is neither stored nor passed between
-nodes. Tool calls and tool results are visible messages and are collected as
-evidence separately.
-
-## 4. Asynchronous calls
-
-The project uses `async def`, `await`, and methods beginning with `a`, such as:
-
-- `model.ainvoke(...)`;
-- `agent.ainvoke(...)`;
-- `tool.ainvoke(...)`;
-- `store.asearch(...)`.
-
-These are asynchronous versions of invocation methods. They allow Python to
-wait for Ollama, MCP, SQLite, or a remote service without blocking the event
-loop. Async does not mean that every operation automatically runs in parallel.
-It means the caller can yield control while waiting.
-
-`async with adapter` is especially important. It opens the MCP connections,
-keeps them alive while tools and the graph use them, and closes them afterward.
-The Streamlit runtime uses `AsyncExitStack` because it must manage several
-optional async resources together.
-
-At a synchronous boundary, such as Streamlit calling the runtime, the project
-uses `asyncio.run(...)` to create an event loop for one complete operation.
-
-## 5. Tools
-
-A LangChain tool is a named callable with a description and an argument
-schema. The model sees that schema and can request a call; application code
-executes it and returns a `ToolMessage`.
-
-The project obtains most tools from MCP through `MCPAdapter`. It also creates a
-composed application tool in `mcp_tools.py`:
-
-```python
-@tool("linear_find_issue")
-async def find_linear_issue(query: str) -> str:
-    ...
-```
-
-This wrapper is important because it enforces a safe sequence:
-
-```text
-search by title -> choose a real result -> retrieve its real ID
-```
-
-The model therefore cannot directly invent a plausible Linear ID. This is an
-example of a recurring design rule: use model judgment for interpretation, but
-put mandatory sequences and guarantees in ordinary code.
-
-`BaseTool` is the common type used when functions accept any LangChain tool.
-Calling `tool.ainvoke(arguments)` executes the tool directly without asking a
-model to choose it.
-
-## 6. MCP adapters and tool filtering
-
-MCP is the protocol boundary between the application and its capabilities.
-`mcp_client.py` configures:
-
-- a local stdio DuckDB MCP server;
-- a remote read-only Linear MCP server;
-- a separately authorized Linear write connection when needed.
-
-The adapter discovers tools from a server and converts them into LangChain
-tools. Discovery does not mean every discovered tool must be exposed to every
-agent.
-
-`create_nodes()` builds three route-specific tool sets:
-
-- DuckDB analyst: approved DuckDB read tools;
-- Linear analyst: only the composed `linear_find_issue` tool;
-- combined analyst: both filtered sets.
-
-Filtering reduces model context, makes provenance clear, and limits accidental
-capabilities. Linear write tools are never given to the general analyst.
-
-## 7. Tool-calling agents
-
-`create_agent(...)` in `graph/nodes.py` builds a LangChain agent. An agent is a
-small internal loop that can alternate between model and tool calls:
-
-```text
-model decides next step
-  -> tool call
-  -> tool result
-  -> model reviews result
-  -> another tool call or final analyst findings
-```
-
-The project creates three agents with the same analyst instructions but
-different tool access. Only the agent selected by the outer LangGraph route is
-invoked for a question.
-
-This internal agent loop is different from the outer business graph. The agent
-figures out how to investigate with its allowed tools; LangGraph decides which
-business stage runs next.
-
-## 8. Structured output with Pydantic
-
-Free-form text is useful for reports but unreliable for control decisions.
-`with_structured_output(PydanticModel)` asks the model to produce data matching
-a schema.
-
-The project uses this for:
-
-- `PlannerDecision`: source route plus action intent;
-- `IssueDraftDecision`: whether a new issue is justified and its proposed
-  fields;
-- `LinearIssueDraft`: final validation of the exact draft shown for approval.
-
-For example, the planner must return values equivalent to:
-
-```python
-PlannerDecision(source="both", action="draft_issue")
-```
-
-Pydantic validates types, allowed literal values, required fields, string
-lengths, and priority ranges. Structured output narrows model variability; it
-does not itself authorize an external action.
-
-## 9. Middleware and guardrails
-
-Middleware is code wrapped around agent model or tool calls. It can inspect a
-request, call the original handler, inspect the result, or return a replacement
-result.
-
-`graph/agent_safety.py` defines the analyst middleware:
-
-1. **Duplicate-call guard**: blocks an exact repeated tool name and argument
-   set, while allowing a corrected query.
-2. **Empty-result guard**: changes a zero-row analytical result into a tool
-   error requiring identifier verification. One query using the wrong column
-   is not accepted as proof that data is absent.
-3. **Tool-call limit**: bounds how many tools one analyst may call.
-4. **Model-call limit**: bounds how many internal model turns it may take.
-
-These safeguards do not create additional agents. They constrain the internal
-loop of the one selected analyst.
-
-The SQL guard is separate from LangChain middleware. It validates SQL at the
-DuckDB execution boundary, so even a model that ignores its prompt cannot run
-writes or unsupported query structures.
-
-## 10. Tool evidence versus analyst findings
-
-After an agent finishes, `run_analysis()` walks through its returned messages:
-
-- requested tool calls become `tool_calls` for activity display;
-- tool messages become `evidence`;
-- the last AI message becomes the internal `analysis`.
-
-These fields serve different purposes:
-
-- **evidence**: normalized source results from tools;
-- **analysis**: the analyst model's interpretation of those results;
-- **final_answer**: the reporter model's audience-facing synthesis;
-- **history**: previous questions and final answers for follow-up context.
-
-Full evidence is saved in the checkpoint. `reporter_evidence` is a compact,
-source-balanced projection built by `evidence.py` to fit the local model's
-context window. The compact copy favors final DuckDB calculations and Linear
-results over large schemas. Compaction changes the reporter prompt, not the
-saved audit trace.
-
-## 11. Graph state
-
-`BusinessState` in `graph/state.py` is the shared data shape passed between
-LangGraph nodes. A node receives the current state and returns only the fields
-it wants to add or update.
-
-For example, the planner returns route, action, plan, and status. The analyst
-later adds analysis, evidence, and tool calls. The reporter adds the final
-answer and updated history.
-
-State is not a global Python variable. LangGraph manages how node updates are
-merged and, when configured, checkpointed.
-
-`BusinessContext` is different from state. It contains runtime identity—in
-this project, `user_id` for memory isolation. Context is supplied to a run but
-is not ordinary evolving conversation state.
-
-## 12. Nodes, edges, and compilation
-
-`graph/builder.py` creates a `StateGraph(BusinessState)`. A node is an ordinary
-Python callable registered under a name:
-
-```python
-workflow.add_node("planner", planner_node)
-```
-
-An ordinary edge always follows the same path:
+In the agent result, these are entries in `result["messages"]`. The app
+extracts the requested tool names and arguments into `tool_calls` so you can
+inspect what ran. It keeps returned tool content in `evidence` and the final
+analyst message in `analysis`. The reporter gets a compact version of the
+evidence so large tool responses use less of the model's context window.
+When you're checking a number in the final answer, start with the DuckDB
+result that produced it. [nodes.py](../src/ai_business_pilot/graph/nodes.py)
+
+The project defines its model settings in `create_chat_model()`. `ChatOllama`
+is the LangChain integration that sends requests to Ollama, which runs the
+local model. `await ...ainvoke(...)` waits for a model, tool, or graph call to
+finish. The object before `.ainvoke()` tells you what is being run.
+[model.py](../src/ai_business_pilot/model.py)
+
+### Why wrap and limit the tools?
+
+The Model Context Protocol (MCP) connects the application to capabilities exposed by another process or
+service. LangChain presents those capabilities to the model as named tools
+with argument schemas. The app filters that list by route, so the Linear
+analyst sees the issue lookup and the combined analyst also sees DuckDB tools.
+The lookup wrapper enforces search before retrieval. The model supplies
+“Headphones pricing,” and the wrapper retrieves an ID from the search result.
+
+Middleware runs around calls inside the analyst loop. If a SQL query returns
+zero rows, the analyst gets a signal to check the product identifier and
+try a revised query. SQL validation happens at the execution boundary, where
+the app checks what the database is allowed to run.
+
+The Linear lookup and its search-before-retrieval sequence live in
+[mcp_tools.py](../src/ai_business_pilot/mcp_tools.py).
+
+## LangGraph controls the workflow
+
+**State, nodes, and edges.** `StateGraph(BusinessState, context_schema=BusinessContext)`
+defines the workflow. State carries the question, route, evidence, and answer.
+A node returns an update, such as `{"route": "both", "action": "none"}`.
+An edge connects stages, and a conditional edge uses a Python routing function
+to choose the next stage. `compile()` produces the runnable graph and attaches
+the configured persistence services. See [builder.py](../src/ai_business_pilot/graph/builder.py)
+and [state.py](../src/ai_business_pilot/graph/state.py).
+
+Here is the planner transition in miniature. A fixed edge always runs the
+planner after memory. The conditional edge reads the planner's state update
+and chooses the corresponding investigator.
 
 ```python
 workflow.add_edge("memory", "planner")
-```
-
-A conditional edge calls a routing function and maps its result to a node:
-
-```python
 workflow.add_conditional_edges(
     "planner",
     route_question,
@@ -363,203 +124,71 @@ workflow.add_conditional_edges(
 )
 ```
 
-`START` and `END` are special graph boundaries. `compile(...)` validates the
-workflow and produces the runnable graph. Passing a checkpointer or store at
-compile time enables those persistence features for the compiled graph.
+In the pricing example, the selected `both` node adds findings and tool
+evidence to state. With `action="none"`, the next node is the reporter. With
+`action="draft_issue"`, the next node tries to prepare a draft. If drafting
+declines to propose one, the graph goes straight to the reporter.
 
-## 13. Planning and routing
+**Checkpoint and store.** A checkpoint is a saved snapshot of the workflow's
+state and progress for one conversation. Reuse its
+`thread_id` for “Which scenario was best?” and the graph can use recent
+history to resolve the reference while fetching fresh facts. The separate store
+uses `user_id` to share explicit preferences across conversations. In the UI
+these are backed by `AsyncSqliteSaver` and `AsyncSqliteStore`.
 
-The planner makes two independent decisions:
+| Where a value lives | Example | What it serves |
+|---|---|---|
+| Graph state | Route, SQL evidence, draft | Passes work between nodes and can be saved by the checkpointer. |
+| Run configuration | `thread_id` | Selects which conversation checkpoint to load or resume. |
+| Runtime context | `BusinessContext(user_id=...)` | Gives nodes the identity to use for memory lookup. |
+| Long-term store | A preference for concise reports | Lets a new thread retrieve explicit preferences for the same user. |
 
-```text
-source: duckdb | linear | both
-action: none | draft_issue
-```
+### What Streamlit loads on each operation
 
-This separation matters. “Use both sources” does not imply “write something,”
-and asking for a draft does not authorize its creation.
+- **Open a conversation.** The UI reads the latest checkpoint by
+  `thread_id` and displays the saved state. Viewing it needs only SQLite.
+- **Send a question.** The runtime opens the checkpointer, memory store, and
+  read-only MCP connections. It compiles the graph with those resources,
+  invokes it with the question, and reads back the latest state for the UI.
+- **Decide on a draft.** The runtime opens resources for a new operation and
+  resumes the saved interrupt on the same thread. An approval also opens the
+  Linear write adapter for the action nodes.
 
-The route functions are normal deterministic Python functions. They validate
-the selected value and choose the next edge. The explicit-action check is a
-code-level fallback for clear phrases such as “create a Linear issue,” because
-a small model can occasionally classify explicit action intent incorrectly.
+The graph object can be rebuilt for each operation because the checkpointer
+persists the conversation state and where execution paused. The memory
+store answers a different question: what preferences should carry across
+conversations for this user? [ui/runtime.py](../src/ai_business_pilot/ui/runtime.py)
 
-The validation inside the router is still useful even after planner
-validation: checkpointed state, tests, future callers, or code changes can
-introduce invalid values. Each boundary protects its own assumption.
+**Interrupt and resume.** The approval node calls `interrupt(payload)` with
+the validated draft. The UI displays it and uses `Command` to supply the
+decision on the same thread. Execution re-enters the interrupted node, so
+external writes belong after approval. The write and verification stages use
+bounded retries. An exact-title check helps recover when Linear created an
+issue but the local run did not receive confirmation.
 
-## 14. Invoking the graph
+For example, the first run can stop after displaying a proposed monitoring
+issue, and the next UI operation can resume it after a browser refresh.
+Rejection records the decision in the thread. Approval gives the execution
+node access to the write tools and the exact reviewed draft. LangGraph
+provides the pause, resume, and retry mechanics. Application code checks
+approval, checks for a duplicate, and verifies the Linear result.
 
-The common execution form is:
+Here is a simplified version of the two graph calls, using an already
+compiled graph with the appropriate runtime resources. The second call is
+for a pending approval only and rejects the draft.
 
 ```python
-result = await graph.ainvoke(
-    {"question": question},
-    config={"configurable": {"thread_id": thread_id}},
-    context=BusinessContext(user_id=user_id),
+config = {"configurable": {"thread_id": thread_id}}
+context = BusinessContext(user_id=user_id)
+
+await graph.ainvoke({"question": question}, config=config, context=context)
+await graph.ainvoke(
+    Command(resume={"approved": False}), config=config, context=context
 )
 ```
 
-- the first argument is the input state update;
-- `thread_id` selects the checkpointed conversation;
-- `context` supplies the user identity used for long-term memory;
-- the returned mapping contains the latest graph state when the run completes.
-
-`configurable` is LangGraph's standard configuration namespace for runtime
-values such as checkpoint thread identity. It is configuration, not business
-state, so it is kept outside `BusinessState`.
-
-## 15. Checkpointing and conversation threads
-
-`AsyncSqliteSaver` is the checkpointer. It persists graph state after graph
-steps under a `thread_id`.
-
-This enables:
-
-- multiple turns in the same conversation;
-- browser refresh and process restart recovery;
-- pending approval interrupts;
-- inspection of route, evidence, status, and action outcome;
-- resuming from the correct graph position.
-
-A new `thread_id` starts an independent conversation. Reusing one continues
-its saved graph state.
-
-Checkpointing does not automatically mean that old facts are current. The
-project passes recent history as linguistic context, then instructs analysts
-to retrieve required DuckDB or Linear evidence again.
-
-## 16. Long-term memory with a store
-
-`AsyncSqliteStore` is different from the checkpointer. The store holds explicit
-records under a namespace such as:
-
-```python
-("business_memory", user_id)
-```
-
-This allows multiple threads belonging to the same user to retrieve durable
-preferences and conventions. Suitable memories include:
-
-- preferred scenario assumptions;
-- reporting conventions;
-- approved decision rules;
-- internal terminology.
-
-Changing operational facts—prices, sales totals, calculations, and issue
-statuses—do not belong in long-term memory as current truth.
-
-The current project writes memories explicitly. It does not automatically ask
-the model to extract everything worth remembering, because that would require
-deduplication, conflict handling, deletion, privacy, and stale-memory policies.
-
-## 17. Human-in-the-loop interrupts
-
-`interrupt(payload)` inside the approval node pauses graph execution and saves
-the checkpoint. The payload contains the exact validated draft displayed to
-the user.
-
-The process can stop at this point. Later, the terminal script or Streamlit UI
-resumes the same thread with:
-
-```python
-Command(resume={"approved": True})
-```
-
-LangGraph returns that resume value to the interrupted node, which records the
-decision and routes to execution or rejection.
-
-Approval is therefore part of the graph, not duplicated as UI-only state. The
-UI merely displays the saved interrupt and sends the human decision back.
-
-## 18. Retries, idempotency, and write isolation
-
-`RetryPolicy(max_attempts=2)` allows the write and verification nodes to retry
-after a transient failure. Retrying a remote write can create duplicates, so a
-retry policy alone is not enough.
-
-Before writing, the action node searches for the exact unique approved title.
-If it already exists, it reuses that issue. The approved draft is frozen and
-is not regenerated after approval.
-
-The runtime opens Linear write tools only while resuming an approved action.
-The analyst that gathered evidence never receives those tools. This is both a
-LangGraph workflow boundary and a capability-security boundary.
-
-## 19. Recursion limits
-
-LangGraph uses “recursion” to describe repeated graph steps; it does not
-necessarily mean a Python function recursively calling itself.
-
-There are two relevant levels:
-
-- the internal LangChain agent graph loops between model and tool calls;
-- the outer business graph moves between memory, planner, analyst, action, and
-  reporter nodes.
-
-The internal analyst has model/tool limits plus a technical recursion ceiling.
-The UI invocation also has an outer recursion limit. These limits turn an
-unproductive loop into an explicit error instead of allowing it to run
-indefinitely.
-
-Increasing a recursion limit can be appropriate when valid work needs more
-steps, but it does not fix a repeated bad tool call. That is why the project
-also has duplicate-call and empty-result guards.
-
-## 20. How one request moves through the system
-
-For a cross-system action request, the complete lifecycle is:
-
-```text
-1. Streamlit supplies question + thread_id + user_id
-2. memory node loads explicit user memories
-3. planner returns source=both and action=draft_issue
-4. conditional edge selects the combined analyst
-5. LangChain agent calls filtered DuckDB and Linear tools
-6. middleware constrains retries and empty-result claims
-7. graph saves findings, full evidence, compact evidence, and tool trace
-8. issue drafter uses structured output to propose or decline a draft
-9. approval node interrupts with the exact validated draft
-10. UI resumes the same checkpoint with approve or reject
-11. approved path opens isolated write tools, checks duplicates, and writes
-12. verification node confirms the remote issue
-13. reporter produces the final answer
-14. checkpointer saves the completed state and conversation history
-```
-
-For an analytical question, steps 8–12 are skipped and the analyst goes
-directly to the reporter.
-
-## 21. What the project deliberately does not delegate to the model
-
-The model interprets language, selects tools within a narrow set, drafts text,
-and synthesizes results. Ordinary code remains responsible for:
-
-- SQL allowlisting and read-only access;
-- route-value validation;
-- exact action-intent fallback;
-- Linear ID resolution order;
-- tool and model call limits;
-- empty-result verification requirements;
-- Pydantic field validation;
-- approval state;
-- write-tool isolation;
-- duplicate checks and verification;
-- persistence namespaces and resource lifetimes.
-
-That division is the central lesson of the project: agents are useful inside
-well-defined software boundaries, not as replacements for those boundaries.
-
-## 22. Best files to revisit while learning
-
-Read these in order:
-
-1. `graph/state.py` — what travels through the workflow.
-2. `graph/builder.py` — nodes, edges, routing, retries, and compilation.
-3. `graph/nodes.py` — model calls, agents, history, memory, and reporting.
-4. `graph/agent_safety.py` — middleware around tool use.
-5. `mcp_tools.py` — composing a safer high-level tool.
-6. `approval.py` — interrupt, resume, guarded execution, and verification.
-7. `ui/runtime.py` — checkpointer, store, MCP resource lifetime, and invocation.
-8. `tests/test_agent_safety.py` and `tests/test_approval.py` — the same concepts
-   in small deterministic examples.
+See [ui/runtime.py](../src/ai_business_pilot/ui/runtime.py) for how the UI opens
+and closes SQLite and MCP resources around these calls and
+[approval.py](../src/ai_business_pilot/approval.py) for the interrupt and write
+checks. For a live walkthrough, follow the pricing and rejection examples in
+[Manual acceptance](ACCEPTANCE.md).

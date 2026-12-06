@@ -1,75 +1,58 @@
 # AI Business Pilot
 
 AI Business Pilot is a local-first prototype for evidence-based business
-analysis across structured data and operational work items. It uses a local
-language model to decide which information sources a question requires, calls
-those sources through the Model Context Protocol (MCP), and produces a report
-grounded in retrieved evidence.
+analysis. A local language model routes questions to fictional business data
+in DuckDB, operational context in Linear, or both, then produces an answer
+grounded in retrieved evidence. It can also prepare a Linear issue and create
+it only after explicit human approval.
 
-All included business data is fictional, and monetary values are treated as
-USD.
+All bundled business data is fictional and monetary values are USD.
 
-## What it does
+## Start here
 
-The current workflow can:
+If you are returning after time away, use this path:
 
-- analyze customers, products, orders, revenue, and gross profit in DuckDB;
-- retrieve proposals, initiatives, and current work-item status from Linear;
-- combine proposal context with measured business performance;
-- route questions to DuckDB, Linear, or both systems;
-- retain conversation context within a checkpointed thread;
-- apply explicit user-scoped preferences across different threads;
-- pause a proposed action for human approval and resume after approval or
-  rejection;
-- turn verified findings into a validated Linear issue draft and create it
-  only after approval (Human In The Loop);
-- provide a conversational Streamlit interface with persistent threads,
-  visible tool activity, and approval controls.
+1. Read **How it works** below for the two-minute mental model.
+2. Follow [Development](docs/DEVELOPMENT.md) to configure and run the project.
+3. Read [Architecture](docs/ARCHITECTURE.md) before changing orchestration,
+   evidence, memory, approval, or persistence.
+4. Use the [LangChain and LangGraph refresher](docs/LANGCHAIN_LANGGRAPH_GUIDE.md)
+   to revisit the framework concepts with examples from this project.
+5. Run [Manual acceptance](docs/ACCEPTANCE.md) after behavior-level changes.
 
-The project keeps changing facts in their authoritative systems. Conversation
-history and long-term memory help interpret questions and apply preferences,
-but current prices, sales figures, calculations, and Linear statuses are
-retrieved again when needed.
 
-## Current request flow
+## How it works
 
 ```text
-Question
-  -> load relevant user memory
-  -> choose DuckDB, Linear, or both
-  -> retrieve current evidence with filtered MCP tools
-  -> analyze findings
-  -> report, or draft an issue and pause for approval when action was requested
+question
+  -> load explicit user preferences
+  -> plan evidence source (DuckDB, Linear, or both) and action intent
+  -> retrieve current evidence with route-specific MCP tools
+  -> report findings
+  -> if requested: validate issue draft -> pause -> approve/reject
+  -> if approved: duplicate check -> Linear write -> verification
 ```
 
-DuckDB access is read-only and model-generated SQL passes through a SQLGlot
-allowlist. Linear analysis is read-only. A separate write adapter is available
-only to guarded action nodes after a human approves the exact draft.
+The central design rule is that the model interprets and synthesizes, while
+code owns guarantees. DuckDB SQL is allowlisted and read-only; Linear analysis
+uses a read-only adapter; write tools are opened only while resuming an
+approved, checkpointed action. Conversation history and memory provide context
+but never replace fresh retrieval of changing facts.
 
-## Technology stack
+## Capabilities
 
-- **Python 3.13** and **uv** for the runtime, dependencies, and lockfile.
-- **Ollama** with `qwen3:4b-instruct` for local inference.
-- **LangChain** for tool-using analysts.
-- **LangGraph** for routing, state, checkpointing, memory, and interruption.
-- **Model Context Protocol** for local DuckDB and remote Linear tools.
-- **DuckDB** for fictional analytical data.
-- **Linear MCP** for read-only context and separately authorized writes.
-- **SQLGlot** for the SQL safety boundary.
-- **SQLite** for thread checkpoints, long-term memory, and approval state.
-- **Streamlit** for the local conversational interface.
-- **pytest** for deterministic automated tests.
-- **Ruff** for linting and formatting.
+- Analyze customers, products, orders, revenue, and gross profit in DuckDB.
+- Retrieve proposal, initiative, and work-item context from Linear.
+- Route single-source and cross-system questions through LangGraph.
+- Retain same-thread context and explicit user preferences across threads.
+- Show tool activity and durable conversations in Streamlit.
+- Pause issue creation for human review, then reject or safely create and
+  verify the exact approved draft.
 
-## Prerequisites
+## Quick start
 
-- Python 3.13 or newer
-- [uv](https://docs.astral.sh/uv/)
-- [Ollama](https://ollama.com/)
-- Linear read credentials, plus separate write credentials when testing
-  approved issue creation
-
-## Setup
+Prerequisites: Python 3.13+, [uv](https://docs.astral.sh/uv/),
+[Ollama](https://ollama.com/), and Linear credentials for live Linear use.
 
 From the repository root:
 
@@ -77,54 +60,47 @@ From the repository root:
 uv sync
 ollama pull qwen3:4b-instruct
 uv run python scripts/seed_database.py
+Copy-Item .env.example .env
 ```
 
-Linear environment variables and exact development commands are documented in
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Secrets, generated databases,
-SQLite sidecars, and other local storage are excluded from version control.
+Add your Linear configuration to `.env`, then start the application:
 
-The DuckDB dataset is a reproducible repository fixture generated by the seed
-script. Linear records are not bundled: live Linear examples use issues and
-teams from the configured workspace. The placeholder-only `.env.example` is
-committed as setup documentation; copy it to the ignored `.env`, then add real
-credentials and adjust fixture names for your workspace.
+```powershell
+make ui
+```
 
-## Project layout
+On systems without `make`, run:
+
+```powershell
+uv run streamlit run streamlit_app.py
+```
+
+The DuckDB-only tests and fixture do not need Linear or Ollama. Full setup,
+credential roles, checks, and troubleshooting are in
+[Development](docs/DEVELOPMENT.md).
+
+## Technology
+
+Python 3.13, uv, Ollama, LangChain, LangGraph, MCP, DuckDB, SQLGlot, SQLite,
+Streamlit, pytest, and Ruff.
+
+## Repository map
 
 ```text
-mcp_servers/             local DuckDB MCP server
-services/                SQL validation boundary
-src/ai_business_pilot/   MCP configuration, graph, tools, model, and memory
-streamlit_app.py          conversational local application
-scripts/                 seed commands and manual integration demonstrations
-tests/                   fast deterministic pytest suite
-docs/                    development guide and architecture history
-storage/                 generated checkpoints and long-term memory
+src/ai_business_pilot/graph/   orchestration, state, routing, guardrails
+src/ai_business_pilot/ui/      graph runtime and conversation catalog
+src/ai_business_pilot/         model, MCP, evidence, memory, approval
+mcp_servers/                   local DuckDB MCP server
+services/                      SQL safety boundary
+streamlit_app.py               thin conversational UI
+scripts/                       seed and live integration checks
+tests/                         deterministic automated tests
+docs/                          development, architecture, acceptance
+storage/                       generated local databases (not source)
 ```
 
-## Development documentation
+## Scope
 
-Use [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) when returning to the project or
-when you need exact commands, testing layers, script purposes, persistence
-behavior, and troubleshooting.
-
-Use [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the progression from the
-initial DuckDB agent through multi-source routing, checkpointing, long-term
-memory, and human approval.
-
-Use [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for the ordered UI questions that
-verify routing, grounding, persistence, memory, rejection, and approved writes.
-
-Use [docs/LANGCHAIN_LANGGRAPH_GUIDE.md](docs/LANGCHAIN_LANGGRAPH_GUIDE.md) as a
-learning map of the LangChain and LangGraph concepts demonstrated in the code.
-
-## Security scope
-
-This is a local development prototype, not a production service. DuckDB is
-opened read-only for analytical tools, generated SQL is restricted, and normal
-Linear analysis uses the read-only endpoint. The separate write capability is
-opt-in and reachable only after an explicit checkpointed approval.
-
-Before deployment or enabling writes, add authenticated users, secure secret
-storage, least-privilege credentials, authorization and audit records, request
-limits and concurrency controls.
+This is a local development prototype, not a production service. Before a
+deployment, add authenticated users, authorization, managed secrets, durable
+audit records, request and concurrency limits, and production observability.
