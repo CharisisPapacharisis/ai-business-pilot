@@ -1,110 +1,88 @@
 # AI Business Pilot
 
-AI Business Pilot is a local-first prototype for evidence-based business
-analysis. A local language model routes questions to fictional business data
-in DuckDB, operational context in Linear, or both, then produces an answer
-grounded in retrieved evidence. It can also prepare a Linear issue and create
-it only after explicit human approval.
+AI Business Pilot helps a business analyst answer questions that span sales
+data and project work. In one conversation, the analyst can look up a pricing
+proposal, estimate its impact using historical sales, and draft a follow-up
+issue for review. The prototype combines fictional business data in DuckDB
+with proposals and issue status from a configured Linear workspace.
 
-All bundled business data is fictional and monetary values are USD.
+![Streamlit app showing a business answer and a sidebar with saved conversations](artifacts/streamlit-overview.png)
 
-![Streamlit app with a conversation sidebar and an answer about a demo product](artifacts/streamlit-overview.png)
+## Example: evaluating a price increase
 
-*Streamlit shows saved conversations alongside answers grounded in the demo data.*
+> How would the proposed Headphones price increase affect revenue and gross profit?
 
-## Start here
+1. The planner decides which sources to consult. A question about the
+   proposal's status needs Linear. Estimating its financial impact also needs
+   DuckDB for quantities sold, current price, and unit cost.
+2. The analyst retrieves the proposal and runs a read-only SQL query to
+   calculate the baseline and projected results. In the demo, a 5% price
+   increase raises gross profit from $2,800 to $3,100 if demand holds. With a
+   10% drop in units sold, projected gross profit falls to $2,790.
+3. The reporter explains the results and assumptions. **Latest run activity**
+   in Streamlit shows the selected source and the tool calls behind the answer.
+4. If asked for a follow-up issue to monitor demand, the app can save a
+   draft and pause for review. An explicit approval authorizes creation of
+   the reviewed draft, and the app checks the result in Linear.
 
-If you are returning after time away, use this path:
+The bundled sales data is fictional and amounts are in USD. The pricing
+proposal and its assumptions can be reproduced in a demo Linear workspace.
+[Pricing walkthrough](docs/ACCEPTANCE.md#set-up-the-pricing-example)
 
-1. Read **How it works** below for the two-minute mental model.
-2. Follow [Development](docs/DEVELOPMENT.md) to configure and run the project.
-3. Read [Architecture](docs/ARCHITECTURE.md) before changing orchestration,
-   evidence, memory, approval, or persistence.
-4. Use the [LangChain and LangGraph refresher](docs/LANGCHAIN_LANGGRAPH_GUIDE.md)
-   to revisit the framework concepts with examples from this project.
-5. Run [Manual acceptance](docs/ACCEPTANCE.md) after behavior-level changes.
+## How the app is built
 
+- **Local model and workflow.** Ollama runs the model. LangChain handles model
+  calls and the analyst's tool loop. LangGraph routes requests, saves workflow
+  state, and pauses for human approval.
+- **Data access.** Model Context Protocol (MCP) connects the app to a local
+  DuckDB server and the remote Linear service. Application code validates
+  generated SQL and makes Linear write tools available only during an approved
+  resume. [Implemented guardrails](docs/ARCHITECTURE.md#implemented-guardrails)
+- **Conversation history.** Streamlit stores conversations and pending drafts
+  locally in SQLite. A follow-up such as “Which scenario was best?” can use
+  earlier context to identify the scenario while querying current source data.
 
-## How it works
+## Run the demo
 
-```text
-question
-  -> load explicit user preferences
-  -> plan evidence source (DuckDB, Linear, or both) and action intent
-  -> retrieve current evidence with route-specific MCP tools
-  -> report findings
-  -> if requested: validate issue draft -> pause -> approve/reject
-  -> if approved: duplicate check -> Linear write -> verification
-```
-
-The central design rule is that the model interprets and synthesizes, while
-code owns guarantees. DuckDB SQL is allowlisted and read-only; Linear analysis
-uses a read-only adapter; write tools are opened only while resuming an
-approved, checkpointed action. Conversation history and memory provide context
-but never replace fresh retrieval of changing facts.
-
-## Capabilities
-
-- Analyze customers, products, orders, revenue, and gross profit in DuckDB.
-- Retrieve proposal, initiative, and work-item context from Linear.
-- Route single-source and cross-system questions through LangGraph.
-- Retain same-thread context and explicit user preferences across threads.
-- Show tool activity and durable conversations in Streamlit.
-- Pause issue creation for human review, then reject or safely create and
-  verify the exact approved draft.
-
-## Quick start
-
-Prerequisites: Python 3.13+, [uv](https://docs.astral.sh/uv/),
-[Ollama](https://ollama.com/), and Linear credentials for live Linear use.
-
-From the repository root:
+With Python 3.13 or later, uv, and Ollama installed, start Ollama and run these
+commands from the repository root.
 
 ```powershell
 uv sync
 ollama pull qwen3:4b-instruct
 uv run python scripts/seed_database.py
-Copy-Item .env.example .env
 ```
 
-Add your Linear configuration to `.env`, then start the application:
-
-```powershell
-make ui
-```
-
-On systems without `make`, run:
+Create `.env` from `.env.example` if needed and set `LINEAR_API_KEY`. The app
+opens a Linear read connection for every question, including DuckDB-only
+questions. Approving an issue also requires a separate Linear write credential
+and endpoint. [Linear configuration](docs/DEVELOPMENT.md#linear-configuration)
 
 ```powershell
 uv run streamlit run streamlit_app.py
 ```
 
-The DuckDB-only tests and fixture do not need Linear or Ollama. Full setup,
-credential roles, checks, and troubleshooting are in
-[Development](docs/DEVELOPMENT.md).
+Open the local URL and ask “What are the category, price, and unit cost of
+Headphones?” The seeded product is in Electronics, priced at $150 with an
+$80 unit cost. The automated test suite runs without live services.
+[Development checks](docs/DEVELOPMENT.md#run-automated-checks)
 
-## Technology
+## Explore the project
 
-Python 3.13, uv, Ollama, LangChain, LangGraph, MCP, DuckDB, SQLGlot, SQLite,
-Streamlit, pytest, and Ruff.
+| Guide | What it covers |
+|---|---|
+| [Manual acceptance](docs/ACCEPTANCE.md) | Pricing prompts, expected results, and screenshots of issue approval and conversation recovery. |
+| [Architecture](docs/ARCHITECTURE.md) | Data flow, evidence, read/write boundaries, and source code entry points. |
+| [LangChain and LangGraph](docs/LANGCHAIN_LANGGRAPH_GUIDE.md) | What each framework does, using the pricing question and issue workflow. |
+| [Development](docs/DEVELOPMENT.md) | Setup, automated tests, integration checks, and troubleshooting. |
 
-## Repository map
+The workflow starts in [graph/builder.py](src/ai_business_pilot/graph/builder.py).
+The [DuckDB tool server](mcp_servers/duckdb_server.py) serves the local database,
+and [streamlit_app.py](streamlit_app.py) renders chat, activity, and draft review.
 
-```text
-src/ai_business_pilot/graph/   orchestration, state, routing, guardrails
-src/ai_business_pilot/ui/      graph runtime and conversation catalog
-src/ai_business_pilot/         model, MCP, evidence, memory, approval
-mcp_servers/                   local DuckDB MCP server
-services/                      SQL safety boundary
-streamlit_app.py               thin conversational UI
-scripts/                       seed and live integration checks
-tests/                         deterministic automated tests
-docs/                          development, architecture, acceptance
-storage/                       generated local databases (not source)
-```
+## Project scope
 
-## Scope
-
-This is a local development prototype, not a production service. Before a
-deployment, add authenticated users, authorization, managed secrets, durable
-audit records, request and concurrency limits, and production observability.
+This is a single-user development prototype. Conversation state and explicit
+preferences live in local SQLite databases. A shared deployment would need
+authentication, per-user authorization, managed secrets, durable audit logging,
+request and concurrency limits, and operational monitoring.

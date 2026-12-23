@@ -1,149 +1,82 @@
-# Manual Acceptance Guide
+# Manual acceptance
 
-Use this guide after changing prompts, tools, routing, persistence, memory, or
-the Streamlit runtime. It complements pytest: these checks exercise the real
-local model and configured MCP services, so exact prose may vary.
+This walkthrough checks the app with the local Ollama model and a real Linear
+workspace. Answer wording may vary. Check the selected source, action, tool
+calls, and outcome in **Latest run activity** alongside the answer. Full tool
+results are saved as evidence in the graph checkpoint.
 
-## Before you start
+## Set up the pricing example
 
-1. Start Ollama and launch the UI with `make ui`.
-2. Confirm the seeded DuckDB data and `.env` configuration are current.
-3. Create a **new UI conversation**. Do not reuse an old checkpoint for this
-   sequence.
-4. For every response, inspect **Latest run activity** as well as the prose.
+1. Seed DuckDB, configure Linear, and launch Streamlit using
+   [Run the app](DEVELOPMENT.md#run-the-app).
+2. In a demo Linear team, use an existing test issue or create one titled
+   **Electronics Pricing Optimization**. Give it a status and put these
+   assumptions in the description. Raise the Headphones price by 5%, keep
+   unit cost constant, and compare unchanged demand with 5% and 10% drops
+   in units sold. Set `LINEAR_DEMO_ISSUE_TITLE` to that issue's exact title
+   if running the live scripts.
+3. Start a **New conversation** in Streamlit. Keep the same conversation for
+   the follow-up and approval checks. The approval step requires a Linear
+   write credential and can create a real issue in the configured workspace.
 
-The example names below assume `DEMO_PRODUCT_NAME=Headphones` and a matching
-Linear pricing initiative configured by `LINEAR_DEMO_ISSUE_TITLE`. Substitute
-the names from your own fixture when needed.
+## Confirm source routing
 
-## Serial UI checks
+| Ask | Expected result |
+|---|---|
+| “Does Headphones exist in the product data? What are its category, price, and unit cost?” | Route `duckdb`, action `none`. Headphones is in Electronics, with a price of $150 and unit cost of $80. If the first lookup returns zero rows, check that the analyst corrects its query. |
+| “Does a product named Noise-Cancelling Speaker exist in the product data?” | Route `duckdb`, action `none`. The analyst checks the product identifier or available names before concluding the product is absent. |
+| “What is the current status and proposed change in Electronics Pricing Optimization?” | Route `linear`, action `none`. The issue lookup supplies the status and proposal. Tool activity shows only Linear calls. |
 
-### 1. DuckDB entity lookup
+## Pricing analysis
 
-Ask:
+> Using all historical Headphones orders, what are baseline revenue and gross
+> profit, and how would each demand scenario in Electronics Pricing
+> Optimization change those figures?
 
-> Does Headphones exist in the product data? What are its category, price,
-> and unit cost?
+Expect route `both`, action `none`, and calls to both sources. Linear supplies
+the scenario assumptions. A DuckDB query should calculate the figures below
+using seeded sales and costs. The answer should use those results.
 
-Verifies:
+| Scenario | Revenue | Gross profit |
+|---|---:|---:|
+| Baseline | $6,000 | $2,800 |
+| Price increase, unchanged demand | $6,300 | $3,100 |
+| Price increase, 5% lower demand | $5,985 | $2,945 |
+| Price increase, 10% lower demand | $5,670 | $2,790 |
 
-- route is `duckdb` and action is `none`;
-- the analyst identifies the product by the correct column rather than
-  treating its name as a category;
-- a zero-row first attempt is corrected instead of becoming a false absence
-  claim;
-- the answer is supported by a successful DuckDB result.
+In the same conversation, ask “Which scenario has the highest gross profit,
+and how much higher is it than the baseline?” The answer should identify
+unchanged demand and a $300 increase. Check that the run retrieves source
+facts again and calculates the difference in DuckDB.
 
-### 2. Genuine missing entity
+![Streamlit answering a pricing question using both source systems](../artifacts/cross-system-analysis.png)
 
-Ask:
+## Review a Linear draft
 
-> Does a product named Noise-Cancelling Speaker exist in the product data?
+> Check Linear for an issue covering post-launch monitoring of the Headphones
+> price increase. If none exists, propose a Linear issue that includes the
+> DuckDB pricing findings and tracks demand, revenue, and gross profit.
 
-Verifies:
+- Check for route `both` and action `draft_issue`. If an equivalent issue
+  already exists, use a distinct demo task to exercise the approval flow.
+- When the draft appears, refresh and reopen the same conversation. Confirm
+  that the review panel still shows the draft and supporting evidence. Click
+  **Reject** and verify that the decision is saved and no issue was created.
+- Repeat with a distinct demo task. Review the title, description, and priority.
+  Check that the team matches `LINEAR_DEFAULT_TEAM`. Click **Approve and create**
+  and confirm that the fields match the Linear issue and the run reports
+  `created_verified`. Refresh the conversation and check that it still shows
+  the same issue. If a run offers **Retry approved action** after an error,
+  verify that resuming can complete without creating a second issue.
 
-- the empty-result guard causes identifier/distinct-value verification;
-- the final absence claim is based on a corrected search, not one empty query;
-- the agent stops within its model and tool-call limits.
-
-### 3. Linear-only retrieval
-
-Ask:
-
-> What is the current status and proposed change in the configured pricing
-> initiative?
-
-Use the actual initiative title if the model cannot resolve “configured
-pricing initiative.”
-
-Verifies:
-
-- route is `linear` and action is `none`;
-- `linear_find_issue` searches before retrieving a real issue ID;
-- no DuckDB calls are made for a status/content-only question;
-- current status and proposal details come from Linear evidence.
-
-### 4. Cross-system numerical grounding
-
-Ask:
-
-> Based on historical sales, how would the proposed price change affect
-> revenue and gross profit under the demand scenarios described in the pricing
-> initiative?
-
-Verifies:
-
-- route is `both` and action is `none`;
-- both Linear and DuckDB tools are called;
-- proposal assumptions come from Linear while measured inputs come from
-  DuckDB;
-- a final DuckDB query returns the calculated scenario outputs;
-- the reporter copies verified figures instead of doing new arithmetic.
-
-For the repository's default fictional fixture, the expected Headphones gross
-profits are baseline `$2,800`, no demand reduction `$3,100`, 5% reduction
-`$2,945`, and 10% reduction `$2,790`.
-
-### 5. Same-thread follow-up
-
-In the same conversation, ask:
-
-> Which scenario has the highest gross profit, and how much higher is it than
-> the baseline?
-
-Verifies:
-
-- recent history resolves what “scenario” and “baseline” refer to;
-- required source facts are retrieved again rather than trusted from history;
-- the new difference is calculated by DuckDB and appears in evidence.
-
-### 6. Draft and reject
-
-Ask:
-
-> Check whether an issue already covers post-launch monitoring of this pricing
-> change. If not, propose a Linear issue for monitoring demand, revenue, and
-> gross profit.
-
-When a draft appears, refresh the browser once, return to the conversation,
-and click **Reject**.
-
-![Streamlit approval screen showing a demo issue draft, supporting evidence, and approval and rejection buttons](../artifacts/pending-approval.png)
-
-*A pending draft shows the proposed action and its evidence before you decide.*
-
-Verifies:
-
-- route is `both` and explicit issue intent selects `draft_issue`;
-- existing Linear work is checked before proposing a duplicate;
-- the validated draft and pending interrupt survive a rerun;
-- rejection creates no issue and is recorded in the same thread.
-
-If the configured workspace already contains an equivalent issue, declining
-to draft is the correct result. Use a clearly different fictional action to
-exercise the rejection path.
-
-### 7. Draft and approve
-
-Repeat with a distinct, clearly labelled demo action. Review every field, then
-click **Approve**.
-
-Verifies:
-
-- the approved fields are exactly the fields sent to Linear;
-- write credentials/tools are opened only for the approved resume;
-- the created issue is verified and saved with status `created_verified`;
-- retry/refresh does not create a second equivalent issue.
-
-Use a disposable Linear team or delete the demo issue afterward if desired.
+![Streamlit review panel showing a draft and Approve and Reject buttons](../artifacts/pending-approval.png)
 
 ![Demo issue in Linear after approval](../artifacts/linear-issue-created-after-human-approval.png)
 
-*A separate demo run shows the issue created in Linear after approval.*
+## Verify saved state
 
-### 8. Persistence and memory
-
-Copy the approved workflow's thread ID and run:
+Copy the approved conversation's thread ID from Streamlit. Run the following
+commands with that ID in place of `THREAD_ID`.
 
 ```powershell
 uv run python scripts/verify_issue_persistence.py checkpoint THREAD_ID
@@ -151,25 +84,16 @@ uv run python scripts/verify_issue_persistence.py conversation THREAD_ID
 uv run python scripts/verify_issue_persistence.py memory THREAD_ID
 ```
 
-These are three separate claims:
-
-| Check | What it proves |
+| Command | What it checks |
 |---|---|
-| `checkpoint` | The workflow state, approval, and created issue survived. |
-| `conversation` | The same thread can refer to the outcome and re-check current source data. |
-| `memory` | An explicitly recorded immutable event can be retrieved by another thread for the same user. |
+| `checkpoint` | SQLite holds the approval and verified issue reference. This check can run without MCP. |
+| `conversation` | A follow-up in the original thread uses the saved context to identify the created issue. |
+| `memory` | The script explicitly saves the creation event and confirms a new thread can retrieve it for the same demo user. |
 
-Long-term memory is not a cache of current prices, calculations, or issue
-statuses. Those facts must still be retrieved from DuckDB or Linear.
+![A reopened Streamlit conversation answering a follow-up about a previous proposal](../artifacts/conversation-persistence-across-restarts.png)
 
-![A reopened Streamlit conversation with a follow-up that refers to an earlier pricing proposal](../artifacts/conversation-persistence-across-restarts.png)
-
-*After reopening the conversation, the follow-up can refer to the earlier proposal.*
-
-## Pass criteria
-
-A run passes only when the route, action, tool arguments, evidence, interrupt,
-and persisted outcome agree with the answer. Fluent prose alone is not an
-acceptance signal. Record unexpected model variability separately from
-deterministic code failures; `scripts/compare_graph_entrypoints.py` can compare
-an analysis-only prompt through the direct graph and UI runtime.
+A run passes when the route, action, tool results, approval state, and
+persisted outcome support the answer. When a check fails, start with the first
+mismatch. The direct-graph comparison can help determine whether it occurs in
+both graph entry points or only through Streamlit.
+[Development checks](DEVELOPMENT.md#check-the-live-integrations)

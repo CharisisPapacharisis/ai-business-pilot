@@ -1,156 +1,93 @@
 # Architecture
 
-This document explains the current system and the decisions that matter when
-changing it. For setup and commands, see [DEVELOPMENT.md](DEVELOPMENT.md). For
-an end-to-end live check, see [ACCEPTANCE.md](ACCEPTANCE.md).
+AI Business Pilot connects two sources. DuckDB holds fictional customers,
+products, orders, prices, and costs. Linear holds proposals and work-item
+status. The language model interprets questions and summarizes findings.
+Application code controls tool access, SQL execution, and issue creation.
 
-## System at a glance
+![System diagram showing Streamlit, LangGraph, Ollama, SQLite, DuckDB, and Linear](../artifacts/system_architecture.png)
 
-AI Business Pilot answers business questions with current evidence from two
-authoritative systems:
+## Request flow
 
-- **DuckDB** holds fictional customers, products, orders, revenue, and cost data.
-- **Linear** holds proposals, decisions, initiatives, and work-item status.
+1. **Load context.** The app loads recent conversation history and explicit
+   preferences. This helps resolve references such as “that proposal.”
+2. **Plan.** The planner selects a source (`duckdb`, `linear`, or `both`) and
+   an action (`none` or `draft_issue`).
+3. **Investigate.** The selected analyst retrieves current data using tools
+   for that route. The combined analyst can fetch pricing assumptions from
+   Linear and calculate their financial impact in DuckDB.
+4. **Report or draft.** Analysis-only questions go straight to reporting.
+   An issue request can produce a validated draft and pause for a decision.
+   Once the action finishes or is rejected, the reporter summarizes the
+   evidence and outcome.
 
-The model interprets the request and synthesizes a response. Ordinary code
-owns safety, authorization, persistence, and required tool sequences.
+The app saves tool results as `evidence` and stores the analyst's
+interpretation in `analysis`. The reporter gets a bounded selection of the
+results in `reporter_evidence`. This keeps the saved trace available for
+inspection while giving calculation results and Linear lookups priority in
+the model's context. The analyst prompt calls for a verification query that
+returns the assumptions and calculated figures together. The reporter prompt
+tells the model to copy the calculated figures from evidence.
 
-![System architecture showing Streamlit, LangGraph, Ollama, persistence, DuckDB and Linear](../artifacts/system_architecture.png)
+![Latest run activity showing Linear lookups and read-only DuckDB calls](../artifacts/agent-mcp-tool-invocations.png)
 
-*The system uses separate read and approved-write capabilities for Linear.*
+## Implemented guardrails
 
-## Request lifecycle
-
-![LangGraph workflow from source selection through analysis, approval and reporting](../artifacts/analysis_graph.png)
-
-1. The runtime loads explicit memories for the current `user_id`.
-2. The planner independently selects an evidence source (`duckdb`, `linear`,
-   or `both`) and an action (`none` or `draft_issue`).
-3. One route-specific analyst calls only its allowed tools.
-4. Tool results are saved as evidence; the analyst's interpretation is saved
-   separately as findings.
-5. Analysis requests go to the reporter. Action requests first create a
-   validated draft and pause for human approval.
-6. Only an approved resume opens Linear write tools. The workflow checks for
-   duplicates, writes the frozen draft, and verifies the result.
-7. The graph checkpoint saves the result and recent conversation history.
-
-The internal LangChain analyst may loop between model and tools. The outer
-LangGraph workflow controls which business stage runs next. These are separate
-loops with separate limits.
-
-## Important boundaries
-
-### Evidence versus context
-
-Conversation history resolves follow-ups such as "that proposal," and
-long-term memory supplies preferences or internal terminology. Neither is
-proof of a current price, calculation, or issue status. Each turn retrieves
-required facts again from DuckDB or Linear.
-
-Graph state keeps these concepts separate:
-
-| Field | Meaning |
+| Control | What the application enforces |
 |---|---|
-| `evidence` | Full normalized tool-result trace saved for inspection. |
-| `reporter_evidence` | Bounded, source-balanced evidence sent to the model. |
-| `analysis` | The selected analyst's interpretation. |
-| `final_answer` | The reporter's user-facing synthesis. |
-| `history` | Recent questions and final answers used only as context. |
+| Validated routing | Pydantic constrains the planner's source and action to supported values. Each route runs an analyst with its own read-only tool set. |
+| SQL validation | SQLGlot allows a single `SELECT` over approved tables and functions. It rejects nested queries, CTEs, and unions. The connection for generated SQL is read-only and disables external access. |
+| Linear lookup | `linear_find_issue` searches by title or keywords before retrieving an issue ID from the results. It asks for a more specific query when the match is ambiguous. |
+| Repeated tool calls | Middleware blocks identical requests within an analyst run and allows retries with corrected arguments. |
+| Empty query results | Middleware marks zero-row SQL results as unverified. It asks the analyst to check the identifier before claiming an entity is absent, and the draft service can decline when the evidence still carries that warning. |
+| Execution limits | Analyst middleware sets limits of 8 model calls and 10 tool calls per run. The Streamlit runtime also sets a graph recursion limit and an operation timeout. |
+| Draft review | A Pydantic model validates the draft fields. LangGraph checkpoints the draft and pauses for a decision on the same thread. |
+| Write access | Streamlit opens a separate Linear write adapter for an approved resume. The execution node independently checks that the saved decision is explicit approval. |
+| Duplicate check and verification | The workflow checks for an exact title match before writing and can reuse a matching issue on retry. It retrieves the issue by ID when available or checks the exact title again to verify the result. |
 
-Numerical conclusions must appear in DuckDB evidence. The reporter formats
-verified results; it does not invent or recalculate them in prose.
+### From reviewed draft to verified issue
 
-![Streamlit showing a question about a Linear pricing proposal and historical product performance, with the app's reply](../artifacts/cross-system-analysis.png)
+The UI shows the title, description, team, priority, and supporting evidence.
+Execution uses the saved draft to build the creation request, including the
+evidence and request ID in the issue description. Rejection records the
+decision without creating an issue. The duplicate check matches by title,
+so a matching issue can be reused even when it came from an earlier run.
+[Approval implementation](../src/ai_business_pilot/approval.py)
 
-*A single question asks about both a Linear pricing proposal and historical product performance in DuckDB.*
+![Workflow diagram showing source routing, analysis, draft review, and reporting](../artifacts/analysis_graph.png)
 
-![Streamlit tool activity showing Linear lookups and read-only DuckDB calls](../artifacts/agent-mcp-tool-invocations.png)
+## Local persistence
 
-*The tool activity for the same question shows calls to both MCP integrations and the arguments used.*
-
-### Read and write capabilities
-
-Normal analysis is read-only. DuckDB opens read-only, SQL passes through an
-allowlist, and the Linear analyst sees only a composed lookup tool. Linear
-write credentials and tools exist only inside an approved action resume.
-
-```text
-model SQL -> SQLGlot validation -> read-only DuckDB
-
-Linear title/keywords -> search -> real issue ID -> retrieve issue
-
-validated draft -> interrupt -> approval -> duplicate check
-                -> create -> retrieve and verify
-```
-
-The approved draft is frozen and is not regenerated after approval. A unique
-request marker and exact-title lookup make a retry safe after an uncertain
-remote response.
-
-### Persistence
-
-Three SQLite databases have deliberately different responsibilities:
-
-| Database | Scope | Source of truth for |
-|---|---|---|
-| `graph_checkpoints.sqlite` | One `thread_id` | Graph state, messages, evidence, and interrupts. |
-| `business_memory.sqlite` | One `user_id`, across threads | Explicit durable preferences and conventions. |
-| `ui_threads.sqlite` | UI catalog | Conversation titles, ordering, and display status. |
-
-Do not store changing business facts in long-term memory. SQLite `-wal` and
-`-shm` files are live sidecars and should not be handled independently while
-the application is running.
-
-### Resource lifetime
-
-Streamlit reruns its script after interactions, while MCP and async SQLite
-resources are tied to an event loop. `ui/runtime.py` therefore opens resources
-for one graph operation and closes them before returning. Merely rendering a
-saved conversation does not open MCP connections.
-
-## Guardrails
-
-| Control | Purpose |
+| SQLite database | What it holds |
 |---|---|
-| SQLGlot allowlist | Reject writes, external data, and unsupported SQL before execution. |
-| Route-specific tools | Reduce context and prevent irrelevant capabilities. |
-| `linear_find_issue` | Enforce search-before-retrieve instead of trusting invented IDs. |
-| Duplicate-call middleware | Stop identical tool calls while allowing corrected arguments. |
-| Empty-result middleware | Prevent one bad query from becoming an absence claim. |
-| Model, tool, and graph limits | Turn unproductive loops into explicit failures. |
-| Pydantic models | Validate planner decisions and the exact issue draft. |
-| LangGraph interrupt | Persist review and require an explicit human decision. |
-| Isolated write adapter | Keep mutation capability out of analysis. |
-| Duplicate check and verification | Make approved writes recoverable and auditable. |
+| `storage/graph_checkpoints.sqlite` | Workflow state, conversation history, evidence, and pending approvals for each `thread_id`. |
+| `storage/business_memory.sqlite` | Explicit preferences, terminology, and recorded events keyed by `user_id`. |
+| `storage/ui_threads.sqlite` | Sidebar titles, ordering, and display status. |
 
-The model is responsible for language interpretation, narrow tool selection,
-drafting, and synthesis. It is not responsible for authorization, SQL safety,
-route validation, persistence identity, duplicate prevention, or verification.
+History and memory provide context. The app retrieves changing facts such
+as issue status and financial figures from the source systems on each
+relevant turn.
 
-## Code map
+Streamlit uses a single local user identity. The runtime opens async SQLite
+and MCP resources for one operation, then closes them before Streamlit
+renders the result. Opening a saved conversation reads SQLite without
+connecting to MCP.
 
-Read these files in this order to regain context quickly:
+## Code entry points
 
-1. `src/ai_business_pilot/graph/state.py` — state and runtime context.
-2. `src/ai_business_pilot/graph/builder.py` — nodes, edges, routing, retries.
-3. `src/ai_business_pilot/graph/nodes.py` — planning, analysts, and reporting.
-4. `src/ai_business_pilot/graph/agent_safety.py` — tool/model middleware.
-5. `src/ai_business_pilot/mcp_tools.py` — safer composed source tools.
-6. `src/ai_business_pilot/approval.py` and `graph/action_nodes.py` — approval,
-   execution, idempotency, and verification.
-7. `src/ai_business_pilot/ui/runtime.py` — persistence and resource lifetime.
-8. `tests/test_agent_safety.py` and `tests/test_approval.py` — small executable
-   examples of the central safety boundaries.
+| File | Start here for |
+|---|---|
+| [streamlit_app.py](../streamlit_app.py) and [ui/runtime.py](../src/ai_business_pilot/ui/runtime.py) | Chat, draft review, and resource lifecycle. |
+| [graph/builder.py](../src/ai_business_pilot/graph/builder.py) and [graph/state.py](../src/ai_business_pilot/graph/state.py) | Node order, conditional branches, and workflow state. |
+| [graph/nodes.py](../src/ai_business_pilot/graph/nodes.py) | Planning, route-specific agents, and reporting. |
+| [mcp_tools.py](../src/ai_business_pilot/mcp_tools.py) and [sql_guard.py](../services/sql_guard.py) | Linear lookup and the allowed SQL subset. |
+| [graph/agent_safety.py](../src/ai_business_pilot/graph/agent_safety.py) and [evidence.py](../src/ai_business_pilot/evidence.py) | Call limits, retry and empty-result middleware, and trace compaction. |
+| [approval.py](../src/ai_business_pilot/approval.py) and [graph/action_nodes.py](../src/ai_business_pilot/graph/action_nodes.py) | Draft and approval transitions, duplicate checks, and verification. |
 
-## Design rules for future changes
+The [analyst guardrail tests](../tests/test_agent_safety.py) cover corrected
+retries, empty results, and evidence compaction. The
+[approval tests](../tests/test_approval.py) cover pause and resume, blocking
+execution without approval, and reuse of an existing issue.
 
-- Put mandatory sequences and guarantees in code, not only in prompts.
-- Retrieve changing facts from their source on every relevant turn.
-- Keep full evidence for audit, but bound what enters model context.
-- Keep read and write credentials, adapters, and graph stages separate.
-- Validate immediately before a side effect and verify immediately after it.
-- Extend a guardrail and its deterministic tests together.
-- Treat this as a local prototype until authentication, authorization, secret
-  management, audit logging, rate limits, concurrency controls, and production
-  observability are added.
+For framework concepts, see the [LangChain and LangGraph guide](LANGCHAIN_LANGGRAPH_GUIDE.md).
+For the live behavior, follow the [manual acceptance guide](ACCEPTANCE.md).
