@@ -7,12 +7,16 @@ import json
 from ai_business_pilot.mcp_client import create_mcp_adapter
 
 SOURCES = ("duckdb", "linear-read", "linear-write")
+ISSUE_CREATION_TOOLS = ("save_issue", "CreateIssue")
 WRITE_TOOL_NAMES = {
     "get_issue",
     "get_team",
     "list_issues",
     "list_teams",
-    "save_issue",
+    "ListIssues",
+    "ListTeams",
+    "RetrieveEntities",
+    *ISSUE_CREATION_TOOLS,
 }
 
 
@@ -97,10 +101,13 @@ async def check_linear_write() -> None:
             print(f"Description: {tool.description}")
             print(json.dumps(tool.args, indent=2, default=str))
 
-    save_issue = find_tool(tools, "save_issue")
-    if save_issue is None:
-        raise RuntimeError("Linear write endpoint did not expose save_issue")
-    print(f"\nWrite capability confirmed: {save_issue.name}")
+    create_issue = next(
+        (tool for name in ISSUE_CREATION_TOOLS if (tool := find_tool(tools, name)) is not None),
+        None,
+    )
+    if create_issue is None:
+        raise RuntimeError("Linear write endpoint did not expose an issue creation tool")
+    print(f"\nIssue creation tool discovered: {create_issue.name}")
     print("No tools were invoked and no Linear data was changed.")
 
 

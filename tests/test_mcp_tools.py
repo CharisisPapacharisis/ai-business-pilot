@@ -79,3 +79,29 @@ def test_linear_find_issue_does_not_guess_when_search_is_ambiguous() -> None:
 
     assert "Several Linear issues matched" in result
     assert get_issue_called is False
+
+
+def test_linear_find_issue_uses_current_structured_mcp_results() -> None:
+    @tool("SearchEntities", response_format="content_and_artifact")
+    async def search(queries: list[str], entityType: str) -> tuple[str, dict]:
+        """Search Linear entities."""
+        assert queries == ["[Review] Pricing: Lamps"]
+        assert entityType == "Issue"
+        return "Human-readable search output", {
+            "structured_content": {
+                "results": [{"id": "OPS-4", "title": "[Review] Pricing: Lamps"}]
+            }
+        }
+
+    @tool("RetrieveEntities", response_format="content_and_artifact")
+    async def retrieve(entities: list[dict], selectByType: dict) -> tuple[str, dict]:
+        """Retrieve Linear entities."""
+        assert entities == [{"type": "Issue", "id": "OPS-4"}]
+        assert selectByType["Issue"]["description"]
+        return "Human-readable issue output", {
+            "structured_content": {"entities": [{"id": "OPS-4", "status": "In Progress"}]}
+        }
+
+    find_issue = create_linear_find_issue_tool([search, retrieve])
+    result = asyncio.run(find_issue.ainvoke({"query": "[Review] Pricing: Lamps"}))
+    assert json.loads(result) == {"id": "OPS-4", "status": "In Progress"}

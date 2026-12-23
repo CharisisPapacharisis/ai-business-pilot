@@ -8,6 +8,10 @@ it only after explicit human approval.
 
 All bundled business data is fictional and monetary values are USD.
 
+![Streamlit app with a conversation sidebar and an answer about a demo product](artifacts/streamlit-overview.png)
+
+*Streamlit shows saved conversations alongside answers grounded in the demo data.*
+
 ## Start here
 
 If you are returning after time away, use this path:

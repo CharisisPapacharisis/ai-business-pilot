@@ -15,35 +15,13 @@ authoritative systems:
 The model interprets the request and synthesizes a response. Ordinary code
 owns safety, authorization, persistence, and required tool sequences.
 
-```text
-Streamlit UI
-    |
-    v
-memory -> planner (source + action)
-              |
-       +------^------+
-       |      |      |
-    DuckDB  Linear  both        <- one selected LangChain analyst
-       |      |      |
-       +------v------+
-              |
-       findings + evidence
-              |
-      +-------+----------------+
-      |                        |
-   reporter             validated issue draft
-                               |
-                         approval interrupt
-                         /                \
-                    reject          guarded write
-                         \                /
-                              reporter
+![System architecture showing Streamlit, LangGraph, Ollama, persistence, DuckDB and Linear](../artifacts/system_architecture.png)
 
-thread state <-> SQLite checkpointer
-user memory  <-> separate SQLite store
-```
+*The system uses separate read and approved-write capabilities for Linear.*
 
 ## Request lifecycle
+
+![LangGraph workflow from source selection through analysis, approval and reporting](../artifacts/analysis_graph.png)
 
 1. The runtime loads explicit memories for the current `user_id`.
 2. The planner independently selects an evidence source (`duckdb`, `linear`,
@@ -82,6 +60,14 @@ Graph state keeps these concepts separate:
 
 Numerical conclusions must appear in DuckDB evidence. The reporter formats
 verified results; it does not invent or recalculate them in prose.
+
+![Streamlit showing a question about a Linear pricing proposal and historical product performance, with the app's reply](../artifacts/cross-system-analysis.png)
+
+*A single question asks about both a Linear pricing proposal and historical product performance in DuckDB.*
+
+![Streamlit tool activity showing Linear lookups and read-only DuckDB calls](../artifacts/agent-mcp-tool-invocations.png)
+
+*The tool activity for the same question shows calls to both MCP integrations and the arguments used.*
 
 ### Read and write capabilities
 

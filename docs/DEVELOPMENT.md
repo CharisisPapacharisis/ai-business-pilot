@@ -100,8 +100,9 @@ uv run python scripts/check_mcp.py linear-read
 uv run python scripts/check_mcp.py linear-write
 ```
 
-The write check discovers tools but does not invoke `save_issue`. Normal graph
-analysis never receives Linear write tools.
+The write check reports the advertised issue creation tool (`CreateIssue` or
+`save_issue`) through tool discovery alone. Normal graph analysis runs with
+read-only tools.
 
 `services/sql_guard.py` allows one `SELECT` over approved tables and functions.
 It rejects writes, CTEs, subqueries, unions, external qualified tables, and
@@ -156,10 +157,10 @@ uv run python scripts/check_issue_workflow.py start
 uv run python scripts/check_issue_workflow.py resume
 ```
 
-Rejection performs no write. Approval sends the displayed fields without
-regeneration. `save_issue` creates when `id` is omitted and updates when it is
-present; the creation workflow never supplies `id`. It checks the unique title
-before every attempt and verifies the returned issue afterward.
+Rejection performs no write. Approval uses the displayed fields to create the
+issue. The workflow supports `CreateIssue` and the creation mode of `save_issue`,
+which omits `id`. It checks the unique title before every attempt and verifies
+the returned issue afterward.
 
 ## Troubleshooting
 

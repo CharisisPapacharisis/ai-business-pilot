@@ -8,7 +8,11 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 from pydantic import BaseModel, ConfigDict, Field
 
-from ai_business_pilot.mcp_tools import find_mcp_tool
+from ai_business_pilot.mcp_tools import (
+    find_mcp_tool,
+    linear_creation_tools,
+    linear_issue_tools,
+)
 
 
 class LinearIssueDraft(BaseModel):
@@ -170,6 +174,7 @@ def _creation_arguments(tool: BaseTool, draft: LinearIssueDraft) -> dict:
 
 def create_execute_node(tools: list[BaseTool]):
     """Create an async write node bound to runtime-discovered MCP tools."""
+    tools = linear_creation_tools(tools)
     list_issues = find_mcp_tool(tools, "list_issues") if tools else None
     save_issue = find_mcp_tool(tools, "save_issue") if tools else None
 
@@ -199,6 +204,7 @@ def create_execute_node(tools: list[BaseTool]):
 
 def create_verify_node(tools: list[BaseTool]):
     """Create a node that verifies the approved title exists in Linear."""
+    tools = linear_issue_tools(tools, exact=True)
     list_issues = find_mcp_tool(tools, "list_issues") if tools else None
     try:
         get_issue = find_mcp_tool(tools, "get_issue") if tools else None

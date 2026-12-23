@@ -118,10 +118,10 @@ width="{self.width}" height="{self.height}" viewBox="0 0 {self.width} {self.heig
 def workflow_diagram() -> SvgDiagram:
     """Describe the executable LangGraph topology."""
     diagram = SvgDiagram(1500, 1180, "AI Business Pilot — LangGraph workflow")
-    diagram.box(635, 70, 230, 52, "Start")
+    diagram.box(610, 66, 280, 60, "Start\nQuestion from Streamlit UI")
     diagram.box(610, 155, 280, 64, "Load long-term memory", "storage")
     diagram.box(600, 260, 300, 72, "Planner\nsource + action intent", "decision")
-    diagram.arrow(750, 122, 750, 155)
+    diagram.arrow(750, 126, 750, 155)
     diagram.arrow(750, 219, 750, 260)
 
     analysts = [
@@ -144,7 +144,7 @@ def workflow_diagram() -> SvgDiagram:
     diagram.arrow(610, 661, 420, 795, "no", dashed=True)
     diagram.arrow(750, 697, 750, 750, "yes", dashed=True)
 
-    diagram.box(1050, 755, 290, 76, "Human approval interrupt", "decision")
+    diagram.box(1050, 755, 290, 76, "Human approval interrupt\nReview in Streamlit UI", "decision")
     diagram.arrow(610, 792, 420, 795, "existing initiative", dashed=True)
     diagram.arrow(890, 792, 1050, 792, "new issue")
     diagram.box(910, 900, 260, 66, "Record rejection", "action")
@@ -158,7 +158,7 @@ def workflow_diagram() -> SvgDiagram:
     diagram.arrow(280, 830, 610, 1040)
     diagram.arrow(910, 933, 800, 1040)
     diagram.arrow(1060, 1053, 860, 1070)
-    diagram.box(170, 1050, 250, 58, "End")
+    diagram.box(170, 1050, 250, 58, "End\nReport in Streamlit UI")
     diagram.arrow(560, 1075, 420, 1079)
     return diagram
 
@@ -168,12 +168,15 @@ def system_diagram() -> SvgDiagram:
     diagram = SvgDiagram(1800, 1050, "AI Business Pilot — system architecture")
 
     # Application core and local persistence.
-    diagram.box(50, 435, 210, 70, "User / terminal")
+    diagram.box(50, 290, 210, 60, "User")
+    diagram.box(50, 420, 210, 80, "Streamlit UI\nChat and issue review")
     diagram.box(340, 400, 320, 110, "LangGraph workflow\nplanner · analysts · reporter")
     diagram.box(385, 120, 230, 65, "Local Ollama model", "analyst")
     diagram.box(260, 760, 250, 65, "Thread checkpoints", "storage")
     diagram.box(550, 760, 250, 65, "Long-term memory", "storage")
-    diagram.arrow(260, 470, 340, 455)
+    diagram.arrow(155, 350, 155, 420)
+    diagram.arrow(260, 448, 340, 448)
+    diagram.arrow(340, 476, 260, 476)
     diagram.arrow(500, 400, 500, 185)
     diagram.arrow(440, 510, 385, 760)
     diagram.arrow(560, 510, 675, 760)
@@ -199,7 +202,7 @@ def system_diagram() -> SvgDiagram:
 
     # Human-approved write path.
     diagram.box(730, 570, 280, 72, "Validated issue draft", "action")
-    diagram.box(730, 690, 280, 82, "Explicit human\napproval", "decision")
+    diagram.box(730, 690, 280, 82, "Explicit human approval\nin Streamlit UI", "decision")
     diagram.arrow(610, 510, 730, 606)
     diagram.arrow(870, 642, 870, 690)
     diagram.box(1120, 740, 250, 76, "Guarded action nodes", "action")

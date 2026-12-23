@@ -108,6 +108,10 @@ Ask:
 When a draft appears, refresh the browser once, return to the conversation,
 and click **Reject**.
 
+![Streamlit approval screen showing a demo issue draft, supporting evidence, and approval and rejection buttons](../artifacts/pending-approval.png)
+
+*A pending draft shows the proposed action and its evidence before you decide.*
+
 Verifies:
 
 - route is `both` and explicit issue intent selects `draft_issue`;
@@ -133,6 +137,10 @@ Verifies:
 
 Use a disposable Linear team or delete the demo issue afterward if desired.
 
+![Demo issue in Linear after approval](../artifacts/linear-issue-created-after-human-approval.png)
+
+*A separate demo run shows the issue created in Linear after approval.*
+
 ### 8. Persistence and memory
 
 Copy the approved workflow's thread ID and run:
@@ -153,6 +161,10 @@ These are three separate claims:
 
 Long-term memory is not a cache of current prices, calculations, or issue
 statuses. Those facts must still be retrieved from DuckDB or Linear.
+
+![A reopened Streamlit conversation with a follow-up that refers to an earlier pricing proposal](../artifacts/conversation-persistence-across-restarts.png)
+
+*After reopening the conversation, the follow-up can refer to the earlier proposal.*
 
 ## Pass criteria
 
