@@ -1,13 +1,16 @@
 # Development
 
-Run commands from the repository root. The app uses Python 3.13 or later,
-[uv](https://docs.astral.sh/uv/), [Ollama](https://ollama.com/), and a Linear
-workspace with MCP access.
+Use this guide to run the app locally, check a code change, or diagnose an
+integration. Run the commands from the repository root.
+
+To run the app, you need Python 3.13 or later, [uv](https://docs.astral.sh/uv/),
+[Ollama](https://ollama.com/), and a Linear workspace with MCP access. A Linear
+read credential is enough to try the analysis workflow. Set up write access
+when you are ready to test issue creation in a demo team.
 
 ## Run the app
 
-1. Start Ollama. If it is not already running as a service, keep
-   `ollama serve` open in a separate terminal.
+1. Start the Ollama service or run `ollama serve` in a separate terminal.
 2. Install dependencies, pull the model, and create the fictional DuckDB
    data. Rerunning the seed script replaces the three demo tables.
 
@@ -25,12 +28,16 @@ workspace with MCP access.
    Copy-Item .env.example .env
    ```
 
-4. Start Streamlit and open the local URL it prints. Try asking “What is the
-   price and unit cost of Headphones?”
+4. Start Streamlit and open the local URL it prints.
 
    ```powershell
    uv run streamlit run streamlit_app.py
    ```
+
+5. Ask “What are the category, price, and unit cost of Headphones?” Expect
+   Electronics, $150, and $80. Open **Latest run activity** to confirm the
+   app selected DuckDB. For the cross-system demo and issue review, continue
+   with the [manual acceptance walkthrough](ACCEPTANCE.md).
 
 ### Linear configuration
 
@@ -76,9 +83,10 @@ uv run python scripts/check_mcp.py linear-read
 uv run python scripts/check_mcp.py linear-write
 ```
 
-The write check reports whether Linear advertises `CreateIssue` or
-`save_issue`. It only discovers tools. The DuckDB server uses standard
-input/output for MCP and waits for protocol messages if started directly.
+These checks discover the tools each service exposes. The Linear write
+check looks for `CreateIssue` or `save_issue` without creating an issue. The
+DuckDB server uses standard input/output for MCP and waits for protocol
+messages if started directly.
 
 | Script in `scripts/` | Use it to |
 |---|---|

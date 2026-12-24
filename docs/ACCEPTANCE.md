@@ -1,9 +1,15 @@
 # Manual acceptance
 
-This walkthrough checks the app with the local Ollama model and a real Linear
-workspace. Answer wording may vary. Check the selected source, action, tool
-calls, and outcome in **Latest run activity** alongside the answer. Full tool
-results are saved as evidence in the graph checkpoint.
+Use this walkthrough to verify the pricing answer, the decision to create a
+Linear issue, and recovery after refreshing the app. It uses fictional sales
+data, the local Ollama model, and a real Linear workspace. You can follow the
+screenshots and expected results here to review the flow without running it.
+
+When running the demo, open **Latest run activity** after each prompt.
+Compare the selected source, action, and tool calls with the expected behavior.
+Answer wording may vary. The calculated figures and saved outcomes are the
+checks that matter. Full tool results are stored in the graph checkpoint,
+the saved state for that conversation.
 
 ## Set up the pricing example
 
@@ -34,8 +40,11 @@ results are saved as evidence in the graph checkpoint.
 > Optimization change those figures?
 
 Expect route `both`, action `none`, and calls to both sources. Linear supplies
-the scenario assumptions. A DuckDB query should calculate the figures below
-using seeded sales and costs. The answer should use those results.
+the scenario assumptions. The seeded data has 40 historical units sold at
+$150 each and a unit cost of $80. A 5% increase makes the proposed price
+$157.50. DuckDB should calculate revenue as units sold times price, and gross
+profit as units sold times the difference between price and unit cost.
+Compare the answer with these figures in USD.
 
 | Scenario | Revenue | Gross profit |
 |---|---:|---:|
@@ -63,11 +72,14 @@ facts again and calculates the difference in DuckDB.
   that the review panel still shows the draft and supporting evidence. Click
   **Reject** and verify that the decision is saved and no issue was created.
 - Repeat with a distinct demo task. Review the title, description, and priority.
-  Check that the team matches `LINEAR_DEFAULT_TEAM`. Click **Approve and create**
-  and confirm that the fields match the Linear issue and the run reports
-  `created_verified`. Refresh the conversation and check that it still shows
-  the same issue. If a run offers **Retry approved action** after an error,
-  verify that resuming can complete without creating a second issue.
+  Check that the team matches `LINEAR_DEFAULT_TEAM`. Click **Approve and create**.
+  Open the verified issue in Linear using its link or displayed reference.
+  Compare the title, team, priority, and description with the draft. The
+  description also includes the supporting evidence and request ID. The run
+  should report `created_verified`. Refresh the conversation and check that
+  it still shows the same issue. If a run offers **Retry approved action**
+  after an error, verify that resuming can complete without creating a
+  second issue.
 
 ![Streamlit review panel showing a draft and Approve and Reject buttons](../artifacts/pending-approval.png)
 

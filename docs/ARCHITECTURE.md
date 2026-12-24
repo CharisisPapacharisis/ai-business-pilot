@@ -2,8 +2,11 @@
 
 AI Business Pilot connects two sources. DuckDB holds fictional customers,
 products, orders, prices, and costs. Linear holds proposals and work-item
-status. The language model interprets questions and summarizes findings.
-Application code controls tool access, SQL execution, and issue creation.
+status. Ollama runs the language model locally. The model interprets
+questions, requests tool calls, and summarizes findings. DuckDB runs the
+calculations, and application code controls tool access, SQL execution, and
+issue creation. This lets a reviewer trace a figure to a query result and a
+Linear write to a saved approval decision.
 
 ![System diagram showing Streamlit, LangGraph, Ollama, SQLite, DuckDB, and Linear](../artifacts/system_architecture.png)
 
@@ -20,6 +23,13 @@ Application code controls tool access, SQL execution, and issue creation.
    An issue request can produce a validated draft and pause for a decision.
    Once the action finishes or is rejected, the reporter summarizes the
    evidence and outcome.
+
+### Trace a reported number
+
+For the Headphones example, follow the proposal lookup to see where the price
+and demand assumptions came from, then find the DuckDB result that calculated
+the baseline and projected gross profit. **Latest run activity** in Streamlit
+shows the route and tool calls. The checkpoint stores the tool results.
 
 The app saves tool results as `evidence` and stores the analyst's
 interpretation in `analysis`. The reporter gets a bounded selection of the
@@ -43,7 +53,7 @@ tells the model to copy the calculated figures from evidence.
 | Execution limits | Analyst middleware sets limits of 8 model calls and 10 tool calls per run. The Streamlit runtime also sets a graph recursion limit and an operation timeout. |
 | Draft review | A Pydantic model validates the draft fields. LangGraph checkpoints the draft and pauses for a decision on the same thread. |
 | Write access | Streamlit opens a separate Linear write adapter for an approved resume. The execution node independently checks that the saved decision is explicit approval. |
-| Duplicate check and verification | The workflow checks for an exact title match before writing and can reuse a matching issue on retry. It retrieves the issue by ID when available or checks the exact title again to verify the result. |
+| Duplicate check and verification | The workflow checks for an exact title match before writing and can reuse a matching issue on retry. It retrieves the issue by ID when available or checks the exact title again to verify the result. This helps recover from a failed run after a write. |
 
 ### From reviewed draft to verified issue
 
@@ -80,7 +90,8 @@ connecting to MCP.
 | [streamlit_app.py](../streamlit_app.py) and [ui/runtime.py](../src/ai_business_pilot/ui/runtime.py) | Chat, draft review, and resource lifecycle. |
 | [graph/builder.py](../src/ai_business_pilot/graph/builder.py) and [graph/state.py](../src/ai_business_pilot/graph/state.py) | Node order, conditional branches, and workflow state. |
 | [graph/nodes.py](../src/ai_business_pilot/graph/nodes.py) | Planning, route-specific agents, and reporting. |
-| [mcp_tools.py](../src/ai_business_pilot/mcp_tools.py) and [sql_guard.py](../services/sql_guard.py) | Linear lookup and the allowed SQL subset. |
+| [mcp_tools.py](../src/ai_business_pilot/mcp_tools.py) and [duckdb_server.py](../mcp_servers/duckdb_server.py) | Linear lookup and the local DuckDB tool server. |
+| [sql_guard.py](../services/sql_guard.py) | The allowed SQL subset for generated queries. |
 | [graph/agent_safety.py](../src/ai_business_pilot/graph/agent_safety.py) and [evidence.py](../src/ai_business_pilot/evidence.py) | Call limits, retry and empty-result middleware, and trace compaction. |
 | [approval.py](../src/ai_business_pilot/approval.py) and [graph/action_nodes.py](../src/ai_business_pilot/graph/action_nodes.py) | Draft and approval transitions, duplicate checks, and verification. |
 

@@ -1,88 +1,77 @@
 # AI Business Pilot
 
-AI Business Pilot helps a business analyst answer questions that span sales
-data and project work. In one conversation, the analyst can look up a pricing
-proposal, estimate its impact using historical sales, and draft a follow-up
-issue for review. The prototype combines fictional business data in DuckDB
-with proposals and issue status from a configured Linear workspace.
+AI Business Pilot helps a business analyst turn a proposal into a decision
+they can explain and a follow-up their team can act on. In one conversation,
+the analyst can find a proposal in Linear, estimate its impact using sales
+data in DuckDB, and review a follow-up issue before it is created.
 
 ![Streamlit app showing a business answer and a sidebar with saved conversations](artifacts/streamlit-overview.png)
 
-## Example: evaluating a price increase
+## Why it matters
+
+A pricing proposal can sit in a project tracker while the sales and cost data
+needed to evaluate it live in a separate system. The analyst has to match the
+proposal to the right product, carry the assumptions into a calculation, and
+document the result for the team. AI Business Pilot brings those steps into
+one workflow. The answer identifies the assumptions, the run activity shows
+the tool calls behind it, and the analyst decides whether to create a
+follow-up issue.
+
+## A pricing decision in practice
 
 > How would the proposed Headphones price increase affect revenue and gross profit?
 
-1. The planner decides which sources to consult. A question about the
-   proposal's status needs Linear. Estimating its financial impact also needs
-   DuckDB for quantities sold, current price, and unit cost.
-2. The analyst retrieves the proposal and runs a read-only SQL query to
-   calculate the baseline and projected results. In the demo, a 5% price
-   increase raises gross profit from $2,800 to $3,100 if demand holds. With a
-   10% drop in units sold, projected gross profit falls to $2,790.
-3. The reporter explains the results and assumptions. **Latest run activity**
-   in Streamlit shows the selected source and the tool calls behind the answer.
-4. If asked for a follow-up issue to monitor demand, the app can save a
-   draft and pause for review. An explicit approval authorizes creation of
-   the reviewed draft, and the app checks the result in Linear.
+Linear supplies the proposed 5% price increase and the demand scenarios.
+DuckDB supplies the historical units sold, current price, and unit cost.
+The app uses those inputs to calculate a baseline and compare scenarios.
 
-The bundled sales data is fictional and amounts are in USD. The pricing
-proposal and its assumptions can be reproduced in a demo Linear workspace.
-[Pricing walkthrough](docs/ACCEPTANCE.md#set-up-the-pricing-example)
+| Scenario | Revenue | Gross profit |
+|---|---:|---:|
+| Historical baseline | $6,000 | $2,800 |
+| 5% higher price, unchanged unit sales | $6,300 | $3,100 |
+| 5% higher price, 10% fewer units sold | $5,670 | $2,790 |
 
-## How the app is built
+With unit sales unchanged, the increase adds $300 in gross profit. If unit
+sales fall by 10%, gross profit dips $10 below the baseline. That sensitivity
+gives the team a reason to track demand alongside revenue and gross profit
+after a price change.
 
-- **Local model and workflow.** Ollama runs the model. LangChain handles model
-  calls and the analyst's tool loop. LangGraph routes requests, saves workflow
-  state, and pauses for human approval.
-- **Data access.** Model Context Protocol (MCP) connects the app to a local
-  DuckDB server and the remote Linear service. Application code validates
-  generated SQL and makes Linear write tools available only during an approved
-  resume. [Implemented guardrails](docs/ARCHITECTURE.md#implemented-guardrails)
-- **Conversation history.** Streamlit stores conversations and pending drafts
-  locally in SQLite. A follow-up such as “Which scenario was best?” can use
-  earlier context to identify the scenario while querying current source data.
+The figures use fictional sales data in USD and hold unit cost constant.
+Demand changes are scenario inputs. The walkthrough includes a 5% drop in
+unit sales and the expected figures for all scenarios.
+[Pricing walkthrough](docs/ACCEPTANCE.md#pricing-analysis)
 
-## Run the demo
+## What the prototype demonstrates
 
-With Python 3.13 or later, uv, and Ollama installed, start Ollama and run these
-commands from the repository root.
+- **Answers backed by source data.** The app chooses Linear, DuckDB, or both
+  for each question. DuckDB performs the calculations using validated,
+  read-only SQL. In Streamlit, **Latest run activity** shows the route and
+  tool calls used to investigate the question.
+- **Human approval for external changes.** The app can draft a Linear issue
+  with the pricing findings and save it for review. The analyst can approve
+  or reject it after reopening the conversation. After approval, the app
+  creates or reuses a matching issue and verifies the result in Linear.
+- **Follow-up questions that retain context.** Ask “Which scenario had the
+  highest gross profit?” in the same conversation. Saved context identifies
+  the proposal, and the app queries the sources again for the relevant facts.
 
-```powershell
-uv sync
-ollama pull qwen3:4b-instruct
-uv run python scripts/seed_database.py
-```
-
-Create `.env` from `.env.example` if needed and set `LINEAR_API_KEY`. The app
-opens a Linear read connection for every question, including DuckDB-only
-questions. Approving an issue also requires a separate Linear write credential
-and endpoint. [Linear configuration](docs/DEVELOPMENT.md#linear-configuration)
-
-```powershell
-uv run streamlit run streamlit_app.py
-```
-
-Open the local URL and ask “What are the category, price, and unit cost of
-Headphones?” The seeded product is in Electronics, priced at $150 with an
-$80 unit cost. The automated test suite runs without live services.
-[Development checks](docs/DEVELOPMENT.md#run-automated-checks)
+Streamlit provides the interface and Ollama runs the model locally. LangChain
+handles model calls and the tool loop. LangGraph manages routing, saved
+workflow state, and approval. Model Context Protocol (MCP) connects the app
+to local DuckDB and remote Linear. [Architecture](docs/ARCHITECTURE.md)
 
 ## Explore the project
 
-| Guide | What it covers |
+| If you want to… | Start here |
 |---|---|
-| [Manual acceptance](docs/ACCEPTANCE.md) | Pricing prompts, expected results, and screenshots of issue approval and conversation recovery. |
-| [Architecture](docs/ARCHITECTURE.md) | Data flow, evidence, read/write boundaries, and source code entry points. |
-| [LangChain and LangGraph](docs/LANGCHAIN_LANGGRAPH_GUIDE.md) | What each framework does, using the pricing question and issue workflow. |
-| [Development](docs/DEVELOPMENT.md) | Setup, automated tests, integration checks, and troubleshooting. |
-
-The workflow starts in [graph/builder.py](src/ai_business_pilot/graph/builder.py).
-The [DuckDB tool server](mcp_servers/duckdb_server.py) serves the local database,
-and [streamlit_app.py](streamlit_app.py) renders chat, activity, and draft review.
+| See the demo and how to verify it | [Manual acceptance](docs/ACCEPTANCE.md) covers pricing, draft review, and conversation recovery, with screenshots and expected results. |
+| Review the design and code | [Architecture](docs/ARCHITECTURE.md) maps data flow, access controls, and source files. |
+| Understand the framework choices | [LangChain and LangGraph](docs/LANGCHAIN_LANGGRAPH_GUIDE.md) follows one request from model calls to approval. |
+| Run or modify the app | [Development](docs/DEVELOPMENT.md) covers setup, tests, live integration checks, and troubleshooting. |
 
 ## Project scope
 
-This is a single-user development prototype. Conversation state and explicit
-preferences live in local SQLite databases. A shared deployment would need
-authentication, per-user authorization, managed secrets, durable audit logging,
-request and concurrency limits, and operational monitoring.
+AI Business Pilot is a single-user prototype with local conversation storage
+and a connection to a configured Linear workspace. A shared deployment would
+require authentication, per-user authorization, managed secrets, durable audit
+logging, request and concurrency limits, and operational monitoring.

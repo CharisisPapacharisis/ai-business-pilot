@@ -1,8 +1,19 @@
 # LangChain and LangGraph in AI Business Pilot
 
-LangChain connects the application to the local language model and runs the
-analyst's tool calls. LangGraph controls the larger workflow, from choosing
-a source to pausing and resuming issue approval.
+An AI agent can choose which tool to use next based on what it finds. A
+multi-step application also needs rules for what happens next, what progress
+to save, and when to wait for a person. LangGraph exists to manage that
+workflow. It represents the steps and possible paths as a graph, carries
+results between steps, and lets the application save progress and resume
+later. Developers can see where the model makes a choice and where
+application code enforces a rule.
+
+In AI Business Pilot, LangChain connects to the local model and runs the
+analyst's back-and-forth with tools. LangGraph uses the planner's decision to
+choose an analyst, carries the findings to the reporter or draft step, and
+saves a pending draft so the user can return and approve it later. The
+analyst can adapt its investigation to what it finds, and the application
+requires explicit approval before writing to Linear.
 
 The app repeatedly uses three building blocks. A **chat model** receives
 messages and returns text or requests to call tools. A **tool** is a callable
@@ -16,9 +27,6 @@ workflow.
 Consider a question from the demo.
 
 > How would the proposed Headphones price increase affect gross profit?
-
-The app handles this in three stages. Each stage asks the model for a
-different kind of output.
 
 | Stage | What the model returns | What happens next |
 |---|---|---|
@@ -40,10 +48,9 @@ the graph goes to reporting or attempts to draft an issue after analysis.
 Adding “propose a follow-up issue” can change the action to `draft_issue`
 while leaving the source as `both`.
 
-The reporter already has the evidence it needs by the time it runs. It
-calls the chat model directly with instructions, analyst findings, and a
-compact set of tool results. The reply is prose that distinguishes historical
-results from projections and uses figures returned by DuckDB.
+The reporter calls the chat model directly with instructions, analyst
+findings, and a compact set of tool results. Its prompt asks it to distinguish
+historical results from projections and use the figures returned by DuckDB.
 [Model configuration](../src/ai_business_pilot/model.py) ·
 [Planner, analyst, and reporter](../src/ai_business_pilot/graph/nodes.py)
 
@@ -92,9 +99,9 @@ question, route, evidence, and draft between nodes. An **edge** connects two
 stages. A conditional edge reads state to choose the next node.
 
 The app builds a `StateGraph` with `BusinessState` for the working data and
-`BusinessContext` for the local user identity. The builder wires memory to
-planning with a fixed edge. It uses a conditional edge after the planner
-because the next node depends on the route.
+`BusinessContext` for the local user identity. The memory node loads
+conversation context and preferences, then always hands off to the planner.
+The planner branches to the analyst for the selected route.
 
 ```python
 workflow.add_edge("memory", "planner")
@@ -132,9 +139,9 @@ SQLite and read-side MCP connections for that operation.
 
 ## How a draft pauses and resumes
 
-The approval node calls `interrupt(payload)` with a validated draft. The
-checkpointer saves the pause, so Streamlit can display the draft again after
-a refresh. When the user decides, the UI resumes the same `thread_id` with
+The approval node calls `interrupt(payload)` with a validated draft.
+LangGraph saves where the workflow paused and returns the draft to
+Streamlit. When the user decides, the UI resumes the same `thread_id` with
 a LangGraph `Command`. This shortened example shows the inputs for a new
 turn and a later rejection.
 
